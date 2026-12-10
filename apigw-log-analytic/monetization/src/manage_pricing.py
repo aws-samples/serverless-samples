@@ -6,12 +6,18 @@ Each plan has a "model" field that determines how usage is calculated:
   - tiered       : volume-based tiers
   - subscription : fixed fee (report shows profitability)
   - freemium     : free quota with paid overage
+
+Only members of the admin Cognito group can call this API. Pricing plans
+include internal cost fields (for example costPerRequest), so tenants cannot
+read them either.
 """
 
 import os
 import json
 import boto3
 from decimal import Decimal
+
+from api_common import add_cors_headers, get_caller, preflight
 
 dynamodb = boto3.resource("dynamodb")
 table = dynamodb.Table(os.environ["PRICING_TABLE"])
@@ -20,6 +26,19 @@ table = dynamodb.Table(os.environ["PRICING_TABLE"])
 def handler(event, context):
     method = event["httpMethod"]
     path_params = event.get("pathParameters") or {}
+    if method == "OPTIONS":
+        allowed = "GET,PUT,DELETE,OPTIONS" if path_params.get("planId") else "GET,POST,OPTIONS"
+        return preflight(event, allowed)
+    return add_cors_headers(event, _route(event, method, path_params))
+
+
+def _route(event, method, path_params):
+    caller = get_caller(event)
+    if caller is None:
+        return _response(401, {"error": "Unauthorized"})
+    if not caller.is_admin:
+        return _response(403, {"error": "Forbidden"})
+
     plan_id = path_params.get("planId")
 
     if method == "GET" and not plan_id:
@@ -79,7 +98,7 @@ def _delete_plan(plan_id):
 def _response(status_code, body):
     return {
         "statusCode": status_code,
-        "headers": {"Content-Type": "application/json", "Access-Control-Allow-Origin": "*"},
+        "headers": {"Content-Type": "application/json"},
         "body": json.dumps(body, default=str),
     }
 
