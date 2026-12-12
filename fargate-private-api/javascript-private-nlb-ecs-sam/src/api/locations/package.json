@@ -10,8 +10,8 @@
     "aws-embedded-metrics": "^2.0.4",
     "aws-xray-sdk": "^3.3.4",
     "body-parser": "^1.20.9",
-    "express": "^4.22.2",
-    "qs": "^6.15.2",
+    "express": "^4.22.3",
+    "qs": "^6.16.2",
     "uuid": "^14.0.0"
   },
   "scripts": {
