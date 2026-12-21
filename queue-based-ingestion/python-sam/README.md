@@ -1,5 +1,7 @@
 # Python-AWS Serverless Application Model (AWS SAM)
 
+**Note: Amazon API Gateway REST APIs support a managed JWT authorizer. This sample validates JSON Web Tokens (JWTs) with a custom Lambda authorizer; for the managed alternative, see [Securing REST APIs with JWT authorizers in Amazon API Gateway](https://aws.amazon.com/blogs/compute/securing-rest-apis-with-jwt-authorizers-in-amazon-api-gateway/).**
+
 This is an implementation of the Queue-based ingestion with Amazon API Gateway using Python and AWS Serverless Application Model (AWS SAM).
 
 ## Project Structure
