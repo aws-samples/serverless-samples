@@ -12,7 +12,11 @@
     },
     "stageVariables": null,
     "requestContext": {
-        "requestId": "68dcc45b-187d-4944-b4f2-3fc328b7d60c"
+        "requestId": "68dcc45b-187d-4944-b4f2-3fc328b7d60c",
+        "authorizer": {
+            "principalId": "bf6dbddc-db2e-4f70-a892-1b165556dede",
+            "userId": "bf6dbddc-db2e-4f70-a892-1b165556dede"
+        }
     },
     "body": null,
     "isBase64Encoded": false

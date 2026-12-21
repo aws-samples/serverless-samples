@@ -320,6 +320,7 @@ paths:
           integration.request.header.requestId: context.requestId
           integration.request.header.X-Amzn-Trace-Id: context.xrayTraceId
           integration.request.path.userID: method.request.path.userID
+          integration.request.header.x-authenticated-user-id: context.authorizer.principalId
     put:
       consumes:
       - "application/json"
@@ -350,6 +351,7 @@ paths:
           integration.request.header.requestId: context.requestId
           integration.request.header.X-Amzn-Trace-Id: context.xrayTraceId
           integration.request.path.userID: method.request.path.userID
+          integration.request.header.x-authenticated-user-id: context.authorizer.principalId
   /users/{userID}/bookings/{bookingID}:
     get:
       responses: {}
@@ -373,6 +375,7 @@ paths:
           integration.request.header.requestId: context.requestId
           integration.request.header.X-Amzn-Trace-Id: context.xrayTraceId
           integration.request.path.userID: method.request.path.userID
+          integration.request.header.x-authenticated-user-id: context.authorizer.principalId
           integration.request.path.bookingID: method.request.path.bookingID
     put:
       consumes:
@@ -404,6 +407,7 @@ paths:
           integration.request.header.requestId: context.requestId
           integration.request.header.X-Amzn-Trace-Id: context.xrayTraceId
           integration.request.path.userID: method.request.path.userID
+          integration.request.header.x-authenticated-user-id: context.authorizer.principalId
           integration.request.path.bookingID: method.request.path.bookingID
     delete:
       responses: {}
@@ -427,6 +431,7 @@ paths:
           integration.request.header.requestId: context.requestId
           integration.request.header.X-Amzn-Trace-Id: context.xrayTraceId
           integration.request.path.userID: method.request.path.userID
+          integration.request.header.x-authenticated-user-id: context.authorizer.principalId
           integration.request.path.bookingID: method.request.path.bookingID
 definitions:
   BookingModel:

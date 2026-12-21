@@ -21,6 +21,24 @@ const logBusinessMetric = metricScope(metrics => function (req, res, next) {
     next();
 });
 
+// API Gateway sets this header from the Lambda authorizer's principalId, which is the
+// caller's verified Cognito 'sub' (see swagger.yaml). The load balancer is internal and
+// only reachable through the API Gateway VPC link.
+const CALLER_ID_HEADER = 'x-authenticated-user-id';
+
+// Resolves the authenticated caller for /users/:userID/... routes. The caller must be
+// present and must match the userID in the path. Handlers use res.locals.callerID,
+// never the path, as the identity for ownership checks.
+const requireCaller = function (req, res, next) {
+    const callerID = req.get(CALLER_ID_HEADER);
+    if (!callerID || callerID !== req.params.userID) {
+        res.status(403).send('Forbidden');
+        return;
+    }
+    res.locals.callerID = callerID;
+    next();
+};
+
 app.use(AWSXRay.express.openSegment('bookings-service'));
 
 app.get('/health', (req, res) => {
@@ -41,12 +59,12 @@ app.get('/locations/:locationID/resources/:resourceID/bookings', logBusinessMetr
     }
 });
 
-app.get('/users/:userID/bookings', logBusinessMetric, async (req, res, next) => {
+app.get('/users/:userID/bookings', requireCaller, logBusinessMetric, async (req, res, next) => {
     try {
-        const { userID } = req.params;
+        const { callerID } = res.locals;
 
         // Get bookings
-        const bookings = await handlers.getBookingsByUser(userID);
+        const bookings = await handlers.getBookingsByUser(callerID);
 
         res.json(bookings);
     }
@@ -55,12 +73,13 @@ app.get('/users/:userID/bookings', logBusinessMetric, async (req, res, next) => 
     }
 });
 
-app.get('/users/:userID/bookings/:bookingID', logBusinessMetric, async (req, res, next) => { 
+app.get('/users/:userID/bookings/:bookingID', requireCaller, logBusinessMetric, async (req, res, next) => {
     try {
         const { bookingID } = req.params;
+        const { callerID } = res.locals;
 
-        // Get booking
-        const resource = await handlers.getBooking(bookingID);
+        // Get booking, only if it belongs to the caller
+        const resource = await handlers.getBooking(bookingID, callerID);
 
         res.json(resource);
     }
@@ -69,13 +88,14 @@ app.get('/users/:userID/bookings/:bookingID', logBusinessMetric, async (req, res
     }
 });
 
-app.put('/users/:userID/bookings/:bookingID?', logBusinessMetric, jsonParser, async (req, res, next) => {
+app.put('/users/:userID/bookings/:bookingID?', requireCaller, logBusinessMetric, jsonParser, async (req, res, next) => {
     try {
-        const { userID, bookingID } = req.params;
+        const { bookingID } = req.params;
+        const { callerID } = res.locals;
         const { resourceID, starttimeepochtime} = req.body;
 
-        // Create booking
-        const booking = await handlers.upsertBooking(bookingID, userID, resourceID, starttimeepochtime);
+        // Create booking, or update it only if it belongs to the caller
+        const booking = await handlers.upsertBooking(bookingID, callerID, resourceID, starttimeepochtime);
 
         res.status(201).json(booking);
     }
@@ -84,12 +104,13 @@ app.put('/users/:userID/bookings/:bookingID?', logBusinessMetric, jsonParser, as
     }
 });
 
-app.delete('/users/:userID/bookings/:bookingID', logBusinessMetric, async (req, res, next) => {
+app.delete('/users/:userID/bookings/:bookingID', requireCaller, logBusinessMetric, async (req, res, next) => {
     try {
         const { bookingID } = req.params;
+        const { callerID } = res.locals;
 
-        // Delete booking
-        await handlers.deleteBooking(bookingID);
+        // Delete booking, only if it belongs to the caller
+        await handlers.deleteBooking(bookingID, callerID);
 
         res.status(200).send();
     }

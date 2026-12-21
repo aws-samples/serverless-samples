@@ -259,6 +259,45 @@ def test_deny_deleting_somebody_else_booking_by_administrative_user(global_confi
     assert response.status_code == 403
 
 
+# bookingids are global, so these use the caller's own user path (allowed by the
+# authorizer) with another user's bookingid. The bookings function must refuse them.
+def test_deny_getting_details_of_somebody_else_booking_through_your_own_path(global_config):
+    response = requests.get(
+        global_config["APIEndpointURL"] + f'users/{global_config["adminUserSub"]}/bookings/{new_booking_id}',
+        headers={'Authorization': global_config["adminUserIdToken"]}
+    )
+    assert response.status_code == 200
+    assert json.loads(response.text) == {}
+
+
+def test_deny_deleting_somebody_else_booking_through_your_own_path(global_config):
+    response = requests.delete(
+        global_config["APIEndpointURL"] + f'users/{global_config["adminUserSub"]}/bookings/{new_booking_id}',
+        headers={'Authorization': global_config["adminUserIdToken"]}
+    )
+    assert response.status_code == 404
+
+
+def test_deny_overwriting_somebody_else_booking_by_sending_its_bookingid(global_config):
+    response = requests.put(
+        global_config["APIEndpointURL"] + f'users/{global_config["adminUserSub"]}/bookings',
+        data=json.dumps({**new_booking, 'bookingid': new_booking_id}),
+        headers={'Authorization': global_config["adminUserIdToken"], 'Content-Type': 'application/json'}
+    )
+    assert response.status_code == 404
+
+
+def test_somebody_else_booking_unchanged_after_denied_changes(global_config):
+    response = requests.get(
+        global_config["APIEndpointURL"] + f'users/{global_config["regularUserSub"]}/bookings/{new_booking_id}',
+        headers={'Authorization': global_config["regularUserIdToken"]}
+    )
+    assert response.status_code == 200
+    data = json.loads(response.text)
+    assert data['bookingid'] == new_booking_id
+    assert data['userid'] == global_config["regularUserSub"]
+
+
 def test_deleting_of_your_own_booking(global_config):
     response = requests.delete(
         global_config["APIEndpointURL"] + f'users/{global_config["regularUserSub"]}/bookings/{new_booking_id}',

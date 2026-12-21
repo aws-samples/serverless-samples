@@ -627,3 +627,50 @@ def test_get_bookings_for_user_resolver():
         # Check that all result fields are present in the response after transformation
         for key in evaluation_result[i]:
             assert evaluation_result[i][key] == context["result"]["items"][i][key]
+
+
+def evaluate_template(template_file_name, context):
+    with open(mappings_base_path+template_file_name, 'r') as f:
+        template = f.read()
+    return appsync_client.evaluate_mapping_template(
+        template=template,
+        context=json.dumps(context)
+    )
+
+
+def test_get_single_booking_resolver_hides_other_users_bookings_from_non_admins():
+    context = copy.deepcopy(booking_context)
+    context["identity"]["sub"] = "somebody-else"
+
+    response = evaluate_template('get_booking_response.vtl', context)
+    assert json.loads(response['evaluationResult']) is None
+
+    # Administrators can read all bookings
+    context["identity"]["claims"]["cognito:groups"] = ["user", "apiAdmins"]
+    response = evaluate_template('get_booking_response.vtl', context)
+    evaluation_result = json.loads(response['evaluationResult'])
+    assert evaluation_result["bookingid"] == context["result"]["bookingid"]
+    assert evaluation_result["userid"] == context["result"]["userid"]
+
+
+def test_create_booking_resolver_does_not_overwrite_other_users_bookings():
+    context = copy.deepcopy(booking_context)
+
+    # Non-administrators can only create a new booking or update their own
+    response = evaluate_template('create_booking_request.vtl', context)
+    evaluation_result = json.loads(response['evaluationResult'])
+    assert evaluation_result["condition"]["expression"] == "attribute_not_exists(bookingid) OR userid = :userid"
+    assert evaluation_result["condition"]["expressionValues"][":userid"]["S"] == context["identity"]["sub"]
+
+    # A failed condition must not return the existing booking
+    failed_context = copy.deepcopy(booking_context)
+    failed_context["identity"]["sub"] = "somebody-else"
+    failed_context["error"] = {"type": "DynamoDB:ConditionalCheckFailedException", "message": "The conditional request failed"}
+    response = evaluate_template('create_booking_response.vtl', failed_context)
+    assert booking_context["result"]["userid"] not in (response.get('evaluationResult') or "")
+
+    # Administrators have write access to all bookings
+    context["identity"]["claims"]["cognito:groups"] = ["user", "apiAdmins"]
+    response = evaluate_template('create_booking_request.vtl', context)
+    evaluation_result = json.loads(response['evaluationResult'])
+    assert "condition" not in evaluation_result

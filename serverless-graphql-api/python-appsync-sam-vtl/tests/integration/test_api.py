@@ -412,6 +412,40 @@ def test_deny_deleting_not_your_own_booking_by_non_admin(global_config):
     assert data['deleteBooking'] == temp_new_booking_id
 
 
+def test_deny_reading_and_overwriting_not_your_own_booking_by_non_admin(global_config):
+    def post(query, token):
+        headers = {'Authorization': global_config[token], 'Content-Type': 'application/json'}
+        response = requests.request("POST", global_config["APIEndpoint"], headers=headers,
+                                    data=json.dumps({"query": query, "variables": {}}))
+        assert response.status_code == 200
+        return json.loads(response.text)
+    booking_fields = 'bookingid resourceid starttimeepochtime userid'
+    # create booking as admin user
+    created = post(f'mutation addBooking {{createBooking(resourceid: "{new_resource_id}", '
+                   f'starttimeepochtime: {new_booking["starttimeepochtime"]}) {{{booking_fields}}}}}',
+                   "adminUserAccessToken")
+    admin_booking_id = created['data']['createBooking']['bookingid']
+    admin_user_sub = created['data']['createBooking']['userid']
+    # Try to read the booking as a different user (non-administrator)
+    read = post(f'query getBooking {{getBooking(bookingid: "{admin_booking_id}") {{{booking_fields}}}}}',
+                "regularUserAccessToken")
+    assert read['data']['getBooking'] is None
+    # Try to overwrite the booking by passing its bookingid as a different user (non-administrator)
+    overwrite = post(f'mutation addBooking {{createBooking(bookingid: "{admin_booking_id}", '
+                     f'resourceid: "{new_resource_id}", starttimeepochtime: {new_booking["starttimeepochtime"]}) '
+                     f'{{{booking_fields}}}}}', "regularUserAccessToken")
+    assert overwrite['data']['createBooking'] is None
+    assert overwrite['errors'][0]['errorType'] == 'Unauthorized'
+    assert admin_user_sub not in json.dumps(overwrite)
+    # The booking is unchanged; read and delete it as the owner
+    owner_read = post(f'query getBooking {{getBooking(bookingid: "{admin_booking_id}") {{{booking_fields}}}}}',
+                      "adminUserAccessToken")
+    assert owner_read['data']['getBooking']['userid'] == admin_user_sub
+    owner_delete = post(f'mutation deleteBooking {{deleteBooking(bookingid: "{admin_booking_id}") }}',
+                        "adminUserAccessToken")
+    assert owner_delete['data']['deleteBooking'] == admin_booking_id
+
+
 def test_allow_deleting_not_your_own_booking_by_admin(global_config):
     # create booking as a regular user
     data_request = '{"query":"mutation addBooking {createBooking(' \
