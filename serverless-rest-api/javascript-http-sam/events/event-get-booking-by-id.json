@@ -3,9 +3,14 @@
     "routeKey": "GET /users/{userid}/bookings/{bookingid}",
     "rawPath": "/users/bf6dbddc-db2e-4f70-a892-1b165556dede/bookings/1f290bf0-9be2-11eb-9326-b188c945553f",
     "rawQueryString": "",
-    "headers": { },
+    "headers": {},
     "requestContext": {
-        "requestId":"e0GDshQXoAMEJug="
+        "requestId": "e0GDshQXoAMEJug=",
+        "authorizer": {
+            "lambda": {
+                "userId": "bf6dbddc-db2e-4f70-a892-1b165556dede"
+            }
+        }
     },
     "pathParameters": {
         "bookingid": "1f290bf0-9be2-11eb-9326-b188c945553f",

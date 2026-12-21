@@ -51,9 +51,13 @@ exports.getBookingsByUser = async (userID) => {
     return response.Items;
 };
 
-exports.getBooking = async (bookingID) => {
+// Bookings that belong to another user are reported as not found, so callers cannot
+// tell whether a bookingID exists.
+const isConditionalCheckFailure = (err) => err && err.name === 'ConditionalCheckFailedException';
+
+exports.getBooking = async (bookingID, userID) => {
     const response = await dynamo.get({ TableName: tableName, Key: { bookingID }});
-    if (!response.Item) {
+    if (!response.Item || response.Item.userID !== userID) {
         throw new ItemNotFoundError('Item not found');
     }
     return response.Item;
@@ -61,18 +65,48 @@ exports.getBooking = async (bookingID) => {
 
 exports.upsertBooking = async (bookingID, userID, resourceID, starttimeepochtime) => {
     const newitem = {
-        bookingID: bookingID || uuid.v1(),
+        // Random (v4) IDs, so bookingIDs cannot be predicted from one another
+        bookingID: bookingID || uuid.v4(),
         userID,
         resourceID,
         starttimeepochtime,
         timestamp: new Date().toISOString()
     };
 
-    await dynamo.put({ TableName: tableName, Item: newitem });
+    try {
+        await dynamo.put({
+            TableName: tableName,
+            Item: newitem,
+            // Never overwrite a booking that belongs to another user
+            ConditionExpression: 'attribute_not_exists(bookingID) OR userID = :userID',
+            ExpressionAttributeValues: { ':userID': userID }
+        });
+    }
+    catch (err) {
+        if (isConditionalCheckFailure(err)) {
+            throw new ItemNotFoundError('Item not found');
+        }
+        throw err;
+    }
 
     return newitem;
 };
 
-exports.deleteBooking = async (bookingID) => {
-    return dynamo.delete({ TableName: tableName, Key: { bookingID } });
+exports.deleteBooking = async (bookingID, userID) => {
+    try {
+        return await dynamo.delete({
+            TableName: tableName,
+            Key: { bookingID },
+            // Ownership is checked atomically with the delete. This also fails for
+            // bookings that do not exist.
+            ConditionExpression: 'userID = :userID',
+            ExpressionAttributeValues: { ':userID': userID }
+        });
+    }
+    catch (err) {
+        if (isConditionalCheckFailure(err)) {
+            throw new ItemNotFoundError('Item not found');
+        }
+        throw err;
+    }
 };

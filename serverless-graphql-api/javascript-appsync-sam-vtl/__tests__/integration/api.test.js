@@ -371,6 +371,36 @@ describe('Test API endpoint', () => {
         expect(response3.body.data.deleteBooking).toBe(newBookingId);
     });
 
+    it('deny reading and overwriting somebody else\'s booking if you are not an administrator', async () => {
+        const post = (query, token) => request.post("")
+            .set('Content-Type', 'application/json')
+            .set('Authorization', token)
+            .send(JSON.stringify({ query: query, variables: {} }))
+            .expect(200);
+        const bookingFields = 'bookingid resourceid starttimeepochtime userid';
+        // Create booking as admin user
+        const created = await post(`mutation addBooking {createBooking(resourceid: "${newResourceId}", starttimeepochtime: ${newBooking.starttimeepochtime}) {${bookingFields}}}`, adminUserIdToken);
+        const adminBookingId = created.body.data.createBooking.bookingid;
+        const adminUserSub = created.body.data.createBooking.userid;
+        // Try to read the booking as a different user (non-administrator)
+        const read = await post(`query getBooking {getBooking(bookingid: "${adminBookingId}") {${bookingFields}}}`, regularUserAccessToken);
+        expect(read.body.data.getBooking).toBeNull();
+        // Try to overwrite the booking by passing its bookingid as a different user (non-administrator)
+        const overwrite = await post(`mutation addBooking {createBooking(bookingid: "${adminBookingId}", resourceid: "${newResourceId}", starttimeepochtime: ${newBooking.starttimeepochtime}) {${bookingFields}}}`, regularUserAccessToken);
+        expect(overwrite.body.data.createBooking).toBeNull();
+        expect(overwrite.body.errors).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining({ errorType: 'Unauthorized' })
+            ])
+        );
+        expect(JSON.stringify(overwrite.body)).not.toContain(adminUserSub);
+        // The booking is unchanged; read and delete it as the owner
+        const ownerRead = await post(`query getBooking {getBooking(bookingid: "${adminBookingId}") {${bookingFields}}}`, adminUserIdToken);
+        expect(ownerRead.body.data.getBooking.userid).toBe(adminUserSub);
+        const ownerDelete = await post(`mutation deleteBooking {deleteBooking(bookingid: "${adminBookingId}") }`, adminUserIdToken);
+        expect(ownerDelete.body.data.deleteBooking).toBe(adminBookingId);
+    });
+
 
     it('deny deleting resource by regular user', async () => {
         dataRequest = `{"query":"mutation deleteResource {deleteResource(resourceid: \\"${newResourceId}\\") }","variables":{}}`

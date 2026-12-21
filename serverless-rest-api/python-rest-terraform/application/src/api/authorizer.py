@@ -18,6 +18,10 @@ user_pool_id = os.getenv('USER_POOL_ID', None)
 app_client_id = os.getenv('APPLICATION_CLIENT_ID', None)
 admin_group_name = os.getenv('ADMIN_GROUP_NAME', None)
 
+# Cognito 'sub' values are UUIDs. Only letters, digits and hyphens are accepted so
+# the value cannot inject policy wildcards ('*') or extra path segments.
+SUB_CLAIM_REGEX = re.compile(r'[A-Za-z0-9-]+')
+
 
 def validate_token(token, region):
     global keys, is_cold_start, user_pool_id, app_client_id
@@ -80,7 +84,13 @@ def lambda_handler(event, context):
     validated_decoded_token = validate_token(event['authorizationToken'], region)
     if not validated_decoded_token:
         raise Exception('Unauthorized')
-    principal_id = validated_decoded_token['sub']
+    principal_id = validated_decoded_token.get('sub')
+    # The sub is interpolated into resource ARNs below, and the policy path syntax
+    # treats '*' as a wildcard. Reject anything that is not a plain identifier so a
+    # claim can never widen the policy to other users' paths.
+    if not isinstance(principal_id, str) or not SUB_CLAIM_REGEX.fullmatch(principal_id):
+        print("Token 'sub' claim is not a valid identifier")
+        raise Exception('Unauthorized')
     # initialize the policy
     policy = AuthPolicy(principal_id, aws_account_id)
     policy.restApiId = api_gateway_arn_tmp[0]
@@ -92,6 +102,10 @@ def lambda_handler(event, context):
     policy.allow_method(HttpVerb.GET, "locations/*/resources")
     policy.allow_method(HttpVerb.GET, "locations/*/resources/*/bookings")
     # add user specific resources/methods
+    # These path-scoped rules only stop callers from addressing another user's path.
+    # They do NOT prove that a bookingid under that path belongs to the caller,
+    # because bookingids are global. The bookings function enforces object ownership
+    # by comparing the stored booking owner with context.userId below.
     policy.allow_method(HttpVerb.GET, f"/users/{principal_id}/bookings")
     policy.allow_method(HttpVerb.GET, f"/users/{principal_id}/bookings/*")
     policy.allow_method(HttpVerb.PUT, f"/users/{principal_id}/bookings")
@@ -106,6 +120,10 @@ def lambda_handler(event, context):
         policy.allow_method(HttpVerb.PUT, "locations/*")
     # Finally, build the policy
     auth_response = policy.build()
+    # Pass the verified caller identity to integrations for object ownership checks.
+    # REST APIs expose it as requestContext.authorizer.userId, HTTP APIs as
+    # requestContext.authorizer.lambda.userId.
+    auth_response['context'] = {'userId': principal_id}
     return auth_response
 
 

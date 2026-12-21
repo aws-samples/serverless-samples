@@ -16,7 +16,7 @@ Parameters:
     Default: serverless-api-cognito
 
   UserPoolAdminGroupName:
-    Description: 'User pool group name for API administrators, leave default value unless you used different one in the shared Cognito stack. NOTE: If you need to change this parameter value, update ./src/mapping_templates/delete_booking_request.vtl accordingly'
+    Description: 'User pool group name for API administrators, leave default value unless you used different one in the shared Cognito stack. NOTE: If you need to change this parameter value, update UserPoolAdminGroupName in ./src/mapping_templates/delete_booking_request.vtl, get_booking_response.vtl and create_booking_request.vtl accordingly'
     Type: String
     Default: apiAdmins
 

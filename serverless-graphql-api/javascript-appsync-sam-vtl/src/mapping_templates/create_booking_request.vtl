@@ -1,3 +1,10 @@
+        #set ($UserPoolAdminGroupName="apiAdmins")
+        #set($isAdmin = "false")
+        #foreach ($group in $context.identity.claims.get("cognito:groups"))
+          #if ($group == $UserPoolAdminGroupName)
+            #set($isAdmin = "true")
+          #end
+        #end
         #set($bookingid = $util.defaultIfNullOrBlank($ctx.args.bookingid, $util.autoId()))
         {
           "version" : "2018-05-29",
@@ -11,4 +18,15 @@
               "starttimeepochtime": $util.dynamodb.toDynamoDBJson($ctx.args.starttimeepochtime),
               "timestamp": $util.dynamodb.toDynamoDBJson($util.time.nowISO8601())
           }
+        ## A caller-supplied bookingid may only create a new booking or update one the
+        ## caller already owns, never overwrite another user's booking. Administrators
+        ## have write access to all bookings.
+        #if($isAdmin == "false")
+          , "condition" : {
+            "expression": "attribute_not_exists(bookingid) OR userid = :userid",
+            "expressionValues" : {
+                ":userid" : $util.dynamodb.toDynamoDBJson($context.identity.sub)
+            }
+          }
+        #end
         }

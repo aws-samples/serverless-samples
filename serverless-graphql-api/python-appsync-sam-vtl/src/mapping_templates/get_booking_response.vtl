@@ -1,1 +1,14 @@
+#set ($UserPoolAdminGroupName="apiAdmins")
+#set($isAdmin = "false")
+#foreach ($group in $context.identity.claims.get("cognito:groups"))
+  #if ($group == $UserPoolAdminGroupName)
+    #set($isAdmin = "true")
+  #end
+#end
+## bookingids are global. Only the owner and administrators can read a booking,
+## anyone else gets the same response as for a booking that does not exist.
+#if ( !$util.isNull($context.result) && $context.result.userid != $context.identity.sub && $isAdmin == "false" )
+null
+#else
 $utils.toJson($context.result)
+#end

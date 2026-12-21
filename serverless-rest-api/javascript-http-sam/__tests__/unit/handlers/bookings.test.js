@@ -7,7 +7,12 @@ const mockdate = require('mockdate');
 
 // Mock uuid
 const uuidvalue = 'f8216640-91a2-11eb-8ab9-57aa454facef'
-jest.mock('uuid', () => ({ v1: () =>  uuidvalue}));
+jest.mock('uuid', () => ({ v4: () =>  uuidvalue}));
+
+// requestContext.authorizer as set by the Lambda authorizer's context for HTTP APIs
+const authorizerFor = (userId) => ({ lambda: { userId } });
+
+const conditionalCheckFailed = () => Object.assign(new Error('The conditional request failed'), { name: 'ConditionalCheckFailedException' });
 
 // This includes all tests for locations handler 
 describe('Test bookings handler', () => {
@@ -59,7 +64,8 @@ describe('Test bookings handler', () => {
             "routeKey": "GET /users/{userid}/bookings",
             "rawPath": "/users/123456/bookings",
             "requestContext": {
-                "requestId":"e0GDshQXoAMEJug="
+                "requestId":"e0GDshQXoAMEJug=",
+                "authorizer": authorizerFor("f8216640-91a2-11eb-8ab9-57aa454facef")
             },
             "pathParameters": {
                 "userid": "f8216640-91a2-11eb-8ab9-57aa454facef"
@@ -143,7 +149,8 @@ describe('Test bookings handler', () => {
             "routeKey": "GET /users/{userid}/bookings/{bookingid}",
             "rawPath": "/users/123456/bookings/15f5c040-933c-11eb-ae5f-13d2a94dc9c8",
             "requestContext": {
-                "requestId":"e0GDshQXoAMEJug="
+                "requestId":"e0GDshQXoAMEJug=",
+                "authorizer": authorizerFor("123456")
             },
             "pathParameters": {
                 "userid": "123456",
@@ -176,7 +183,8 @@ describe('Test bookings handler', () => {
             "routeKey": "GET /users/{userid}/bookings/{bookingid}",
             "rawPath": "/users/123456/bookings/246396e0-9308-11eb-87e3-8f538c287000",
             "requestContext": {
-                "requestId":"e0GDshQXoAMEJug="
+                "requestId":"e0GDshQXoAMEJug=",
+                "authorizer": authorizerFor("123456")
             },
             "pathParameters": {
                 "userid": "123456",
@@ -210,7 +218,8 @@ describe('Test bookings handler', () => {
             "rawPath": "/users/123456/bookings",
             "body": "{\"resourceid\":\"f8216640-91a2-11eb-8ab9-57aa454facef\",\"starttimeepochtime\":1617278400}",
             "requestContext": {
-                "requestId":"e0GDshQXoAMEJug="
+                "requestId":"e0GDshQXoAMEJug=",
+                "authorizer": authorizerFor("123456")
             },
             "pathParameters": {
                 "userid": "123456"
@@ -238,6 +247,10 @@ describe('Test bookings handler', () => {
 
         // Compare the result with the expected result 
         expect(result).toEqual(expectedNewItemResult);
+        expect(putSpy).toHaveBeenLastCalledWith(expect.objectContaining({
+            ConditionExpression: "attribute_not_exists(bookingid) OR userid = :userid",
+            ExpressionAttributeValues: { ':userid': '123456' }
+        }));
     });
 
     it('should delete booking by ID', async () => {
@@ -250,7 +263,8 @@ describe('Test bookings handler', () => {
             "routeKey": "DELETE /users/{userid}/bookings/{bookingid}",
             "rawPath": "/users/123456/resources/246396e0-9308-11eb-87e3-8f538c287000",
             "requestContext": {
-                "requestId":"e0GDshQXoAMEJug="
+                "requestId":"e0GDshQXoAMEJug=",
+                "authorizer": authorizerFor("123456")
             },
             "pathParameters": {
                 "userid": "123456",
@@ -271,6 +285,93 @@ describe('Test bookings handler', () => {
 
         // Compare the result with the expected result 
         expect(result).toEqual(expectedDeletionResult);
+        expect(deleteSpy).toHaveBeenLastCalledWith(expect.objectContaining({
+            Key: { bookingid: '246396e0-9308-11eb-87e3-8f538c287000' },
+            ConditionExpression: "userid = :userid",
+            ExpressionAttributeValues: { ':userid': '123456' }
+        }));
+    });
+
+    describe('object level authorization', () => {
+        const bookingid = '15f5c040-933c-11eb-ae5f-13d2a94dc9c8';
+        const userEvent = (routeKey, userid, authorizer, extra = {}) => ({
+            routeKey,
+            requestContext: { requestId: 'e0GDshQXoAMEJug=', ...(authorizer ? { authorizer } : {}) },
+            pathParameters: { userid, ...(routeKey.includes('{bookingid}') ? { bookingid } : {}) },
+            ...extra
+        });
+
+        it('should not return another user\'s booking through your own path', async () => {
+            getSpy.mockReturnValue({
+                Item: { bookingid, resourceid: 'f8216640-91a2-11eb-8ab9-57aa454facef', userid: 'victim-user', timestamp: '2021-04-01T22:46:24.068Z' }
+            });
+
+            const result = await lambda.handler(userEvent('GET /users/{userid}/bookings/{bookingid}', 'attacker-user', authorizerFor('attacker-user')));
+
+            // Same response as a booking that does not exist
+            expect(result.statusCode).toBe(200);
+            expect(JSON.parse(result.body)).toEqual({});
+            expect(result.body).not.toContain('victim-user');
+        });
+
+        it('should return 404 when deleting another user\'s booking through your own path', async () => {
+            deleteSpy.mockRejectedValueOnce(conditionalCheckFailed());
+
+            const result = await lambda.handler(userEvent('DELETE /users/{userid}/bookings/{bookingid}', 'attacker-user', authorizerFor('attacker-user')));
+
+            expect(result.statusCode).toBe(404);
+            expect(deleteSpy).toHaveBeenLastCalledWith(expect.objectContaining({
+                ConditionExpression: "userid = :userid",
+                ExpressionAttributeValues: { ':userid': 'attacker-user' }
+            }));
+        });
+
+        it('should return 404 when overwriting another user\'s booking with a bookingid in the body', async () => {
+            putSpy.mockRejectedValueOnce(conditionalCheckFailed());
+
+            const result = await lambda.handler(userEvent('PUT /users/{userid}/bookings', 'attacker-user', authorizerFor('attacker-user'), {
+                body: JSON.stringify({ bookingid, resourceid: 'f8216640-91a2-11eb-8ab9-57aa454facef', starttimeepochtime: 1617278400 })
+            }));
+
+            expect(result.statusCode).toBe(404);
+            expect(putSpy).toHaveBeenLastCalledWith(expect.objectContaining({
+                Item: expect.objectContaining({ bookingid, userid: 'attacker-user' }),
+                ConditionExpression: "attribute_not_exists(bookingid) OR userid = :userid"
+            }));
+        });
+
+        it('should return 400 when DynamoDB fails for another reason', async () => {
+            deleteSpy.mockRejectedValueOnce(new Error('Service unavailable'));
+
+            const result = await lambda.handler(userEvent('DELETE /users/{userid}/bookings/{bookingid}', '123456', authorizerFor('123456')));
+
+            expect(result.statusCode).toBe(400);
+        });
+
+        const userRoutes = [
+            'GET /users/{userid}/bookings',
+            'GET /users/{userid}/bookings/{bookingid}',
+            'PUT /users/{userid}/bookings',
+            'DELETE /users/{userid}/bookings/{bookingid}',
+        ];
+
+        it.each(userRoutes)('should return 403 for %s without an authenticated caller', async (routeKey) => {
+            [getSpy, querySpy, putSpy, deleteSpy].forEach(spy => spy.mockClear());
+
+            const result = await lambda.handler(userEvent(routeKey, '123456', undefined, { body: '{}' }));
+
+            expect(result.statusCode).toBe(403);
+            [getSpy, querySpy, putSpy, deleteSpy].forEach(spy => expect(spy).not.toHaveBeenCalled());
+        });
+
+        it.each(userRoutes)('should return 403 for %s when the caller does not match the path', async (routeKey) => {
+            [getSpy, querySpy, putSpy, deleteSpy].forEach(spy => spy.mockClear());
+
+            const result = await lambda.handler(userEvent(routeKey, 'victim-user', authorizerFor('attacker-user'), { body: '{}' }));
+
+            expect(result.statusCode).toBe(403);
+            [getSpy, querySpy, putSpy, deleteSpy].forEach(spy => expect(spy).not.toHaveBeenCalled());
+        });
     });
 
 });

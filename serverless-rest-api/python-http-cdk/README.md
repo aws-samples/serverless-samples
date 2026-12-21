@@ -1,4 +1,7 @@
 # python-http-cdk
+
+**Note: Amazon API Gateway REST APIs support a managed JWT authorizer. This sample validates JSON Web Tokens (JWTs) with a custom Lambda authorizer; for the managed alternative, see [Securing REST APIs with JWT authorizers in Amazon API Gateway](https://aws.amazon.com/blogs/compute/securing-rest-apis-with-jwt-authorizers-in-amazon-api-gateway/).**
+
 This is implementation of the backend API using Python and AWS CDK. 
 
 ***Note:** Make sure you have AWS CDK installed and bootstrapped before proceeding with the following steps. For more information on setting up CDK see [documentation](https://docs.aws.amazon.com/cdk/latest/guide/getting_started.html)*
