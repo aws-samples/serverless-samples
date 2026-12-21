@@ -1,1 +1,9 @@
+#if ( $ctx.error )
+  ## On a failed condition the result holds the other user's booking, never return it
+  #if ( $ctx.error.type.equals("DynamoDB:ConditionalCheckFailedException") )
+    $util.error("User is not authorized to perform this action.", "Unauthorized")
+  #else
+    $util.error($ctx.error.message, $ctx.error.type)
+  #end
+#end
 $utils.toJson($context.result)

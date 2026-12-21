@@ -226,6 +226,39 @@ describe('Test API endpoint', () => {
             .expect(403)
     });
 
+    // bookingids are global, so these use the caller's own user path (allowed by the
+    // authorizer) with another user's bookingid. The bookings function must refuse them.
+    it('deny getting details for somebody else\'s booking through your own user path', async () => {
+        const response = await request.get(`users/${adminUserSub}/bookings/${newBookingId}`)
+            .set('Authorization', adminUserIdToken)
+            .send()
+            .expect(200)
+        expect(response.body).not.toHaveProperty("Item");
+    });
+
+    it('deny deleting of somebody else\'s booking through your own user path', async () => {
+        const response = await request.delete(`users/${adminUserSub}/bookings/${newBookingId}`)
+            .set('Authorization', adminUserIdToken)
+            .send()
+            .expect(404)
+    });
+
+    it('deny overwriting somebody else\'s booking by sending its bookingid', async () => {
+        const response = await request.put(`users/${adminUserSub}/bookings`)
+            .set('Authorization', adminUserIdToken)
+            .send({ ...newBooking, bookingid: newBookingId })
+            .expect(404)
+    });
+
+    it('keep the booking unchanged after denied changes by somebody else', async () => {
+        const response = await request.get(`users/${regularUserSub}/bookings/${newBookingId}`)
+            .set('Authorization', regularUserIdToken)
+            .send()
+            .expect(200)
+        expect(response.body.Item.bookingid).toBe(newBookingId);
+        expect(response.body.Item.userid).toBe(regularUserSub);
+    });
+
     it('allow deleting of your own booking', async () => {
         const response = await request.delete(`users/${regularUserSub}/bookings/${newBookingId}`)
             .set('Authorization', regularUserIdToken)

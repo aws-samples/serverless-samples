@@ -5,7 +5,12 @@
     "rawQueryString": "",
     "headers": {},
     "requestContext": {
-        "requestId":"e0GDshQXoAMEJug="
+        "requestId": "e0GDshQXoAMEJug=",
+        "authorizer": {
+            "lambda": {
+                "userId": "bf6dbddc-db2e-4f70-a892-1b165556dede"
+            }
+        }
     },
     "pathParameters": {
         "userid": "bf6dbddc-db2e-4f70-a892-1b165556dede"

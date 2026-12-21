@@ -542,6 +542,44 @@ describe('Test AppSync resolvers', () => {
         expect(evaluationResult).toBe(context.result.bookingid);
 
     });
-    
+
+    it('get single booking resolver hides other users\' bookings from non-administrators', async () => {
+        var context = JSON.parse(JSON.stringify(bookingContext));
+        context.identity.sub = "somebody-else";
+
+        response = await getEvaluationResponse('get_booking_response.vtl', context);
+        expect(JSON.parse(response.evaluationResult)).toBeNull();
+
+        //Administrators can read all bookings
+        context.identity.claims["cognito:groups"] = ["user", "apiAdmins"];
+        response = await getEvaluationResponse('get_booking_response.vtl', context);
+        evaluationResult = JSON.parse(response.evaluationResult);
+        expect(evaluationResult.bookingid).toBe(context.result.bookingid);
+        expect(evaluationResult.userid).toBe(context.result.userid);
+    });
+
+    it('create booking resolver does not overwrite other users\' bookings', async () => {
+        var context = JSON.parse(JSON.stringify(bookingContext));
+
+        //Non-administrators can only create a new booking or update their own
+        response = await getEvaluationResponse('create_booking_request.vtl', context);
+        evaluationResult = JSON.parse(response.evaluationResult);
+        expect(evaluationResult.condition.expression).toBe("attribute_not_exists(bookingid) OR userid = :userid");
+        expect(evaluationResult.condition.expressionValues[":userid"].S).toBe(context.identity.sub);
+
+        //A failed condition must not return the existing booking
+        var failedContext = JSON.parse(JSON.stringify(bookingContext));
+        failedContext.identity.sub = "somebody-else";
+        failedContext.error = { type: "DynamoDB:ConditionalCheckFailedException", message: "The conditional request failed" };
+        response = await getEvaluationResponse('create_booking_response.vtl', failedContext);
+        expect(response.evaluationResult || "").not.toContain(bookingContext.result.userid);
+
+        //Administrators have write access to all bookings
+        context.identity.claims["cognito:groups"] = ["user", "apiAdmins"];
+        response = await getEvaluationResponse('create_booking_request.vtl', context);
+        evaluationResult = JSON.parse(response.evaluationResult);
+        expect(evaluationResult).not.toHaveProperty("condition");
+    });
+
 }
 )

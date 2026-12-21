@@ -7,6 +7,10 @@ var request = require('request');
 var jwkToPem = require('jwk-to-pem');
 var PEMS = null;
 
+// Cognito 'sub' values are UUIDs. Only letters, digits and hyphens are accepted so
+// the value cannot inject policy wildcards ('*') or extra path segments.
+const SUB_CLAIM_REGEX = /^[A-Za-z0-9-]+$/;
+
 /**
  * AuthPolicy receives a set of allowed and denied methods and generates a valid
  * AWS policy for the API Gateway authorizer. The constructor receives the calling
@@ -382,7 +386,20 @@ function processAuthRequest(event, tokenIssuer, awsAccountId, apiOptions, callba
       //Always generate the policy on value of 'sub' claim and not for
       // 'username' because username is reassignable
       //sub is UUID for a user which is never reassigned to another user.
-      const pId = decodedJwt.payload['sub'];
+      //Read claims from the verified payload, not from the unverified decode above.
+      const pId = payload['sub'];
+
+      //The sub is interpolated into resource ARNs below, and the policy path syntax
+      //treats '*' as a wildcard. Deny anything that is not a plain identifier so a
+      //claim can never widen the policy to other users' paths.
+      if (typeof pId !== 'string' || !SUB_CLAIM_REGEX.test(pId)) {
+        console.log("Token 'sub' claim is not a valid identifier, returning deny all policy");
+        let policy = new AuthPolicy('', awsAccountId, apiOptions);
+        policy.denyAllMethods();
+        callback(null, policy.build());
+        return;
+      }
+
       let policy = new AuthPolicy(pId, awsAccountId, apiOptions);
 
       // Add all allowed public resources/methods explicitly
@@ -391,7 +408,11 @@ function processAuthRequest(event, tokenIssuer, awsAccountId, apiOptions, callba
       policy.allowMethod(AuthPolicy.HttpVerb.GET, 'locations/*/resources');
       policy.allowMethod(AuthPolicy.HttpVerb.GET, 'locations/*/resources/*/bookings');
 
-      // Add user specific resources and methods
+      // Add user specific resources and methods.
+      // These path-scoped rules only stop callers from addressing another user's
+      // path. They do NOT prove that a bookingid under that path belongs to the
+      // caller, because bookingids are global. The bookings function enforces object
+      // ownership by comparing the stored booking owner with context.userId below.
       policy.allowMethod(AuthPolicy.HttpVerb.GET, `/users/${pId}/bookings`);
       policy.allowMethod(AuthPolicy.HttpVerb.GET, `/users/${pId}/bookings/*`);
       policy.allowMethod(AuthPolicy.HttpVerb.PUT, `/users/${pId}/bookings`);
@@ -399,8 +420,8 @@ function processAuthRequest(event, tokenIssuer, awsAccountId, apiOptions, callba
       
       //Check the Cognito group entry for Admin.
       //Assuming here that the Admin group has always higher /precedence
-      if (decodedJwt.payload['cognito:groups'] &&
-      decodedJwt.payload['cognito:groups'][0] === process.env.ADMIN_GROUP_NAME) {
+      if (payload['cognito:groups'] &&
+      payload['cognito:groups'][0] === process.env.ADMIN_GROUP_NAME) {
         policy.allowMethod(AuthPolicy.HttpVerb.DELETE, '/locations');
         policy.allowMethod(AuthPolicy.HttpVerb.DELETE, '/locations/*');
         policy.allowMethod(AuthPolicy.HttpVerb.PUT, '/locations');
@@ -408,6 +429,10 @@ function processAuthRequest(event, tokenIssuer, awsAccountId, apiOptions, callba
       }
 
       let iamPolicy = policy.build();
+      //HTTP APIs pass the authorizer context, not principalId, to Lambda integrations
+      //(event.requestContext.authorizer.lambda). Integrations use userId as the
+      //verified caller identity for object ownership checks.
+      iamPolicy.context = { userId: pId };
       console.log('Effective IAM statement', iamPolicy.policyDocument.Statement);
       callback(null, iamPolicy);
     }
