@@ -5,18 +5,12 @@ This module extends the [API Gateway Log Analytics](../README.md) solution to ge
 > [!NOTE]
 > This module requires the `apigw-log-analytic` stack to be deployed first. It uses the same S3 bucket and Glue database created by that stack.
 
-> [!WARNING]
-> **This sample's billing API has no authentication.**
+> [!IMPORTANT]
+> **Already deployed this sample? Redeploy it.**
 >
-> As shipped, `template.yaml` deploys every pricing and reports API method with no authorizer. Anyone who can reach the endpoint can read every customer's billing reports and create, change, or delete pricing plans. The `curl` examples in this README work only because the API is open.
+> Earlier versions of this template deployed the pricing and reports API with no authentication. Anyone who could reach the endpoint could read every customer's billing reports and create, change, or delete pricing plans, and every response carried `Access-Control-Allow-Origin: *`. Pull the latest version and run `sam build && sam deploy` to add the Cognito authorizer and tenant scoping described in [Authentication and authorization](#authentication-and-authorization).
 >
-> Use this sample for learning and testing only. Before you use it with real customers, billing data, or pricing plans, add authentication and authorization to every method, for example:
->
-> - an [Amazon Cognito user pool authorizer](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-integrate-with-cognito.html),
-> - [IAM authorization](https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-control-access-using-iam-policies-to-invoke-api.html) (`AWS_IAM`), or
-> - a [Lambda authorizer](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-use-lambda-authorizer.html).
->
-> Restrict the pricing-plan management methods to administrators, and make sure callers can read only their own billing reports.
+> The API URL stays the same, but requests without a token now get `401 Unauthorized`. Create users as shown in [Create users and get a token](#create-users-and-get-a-token) before you run the examples again. If the old stack held real data while it was reachable, check your pricing plans for changes you didn't make.
 
 ## Overview
 
@@ -105,6 +99,34 @@ Free up to a quota, then overage charges apply.
 
 Report output: `10,000 free + 5,000 overage × $0.003 = $15.00`
 
+## Authentication and authorization
+
+The stack creates an Amazon Cognito user pool and attaches a [Cognito user pool authorizer](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-integrate-with-cognito.html) to every pricing and reports method. API Gateway rejects a request that has no valid ID token from that user pool with `401 Unauthorized` before it reaches Lambda. The CORS preflight (`OPTIONS`) methods are the only exception, because browsers send preflight requests without credentials. They return CORS headers only and never read data.
+
+The handlers then decide what the caller can do, using claims from the verified token:
+
+| Caller | Identified by | Pricing plans (`/pricing`) | Reports (`/reports`) |
+|---|---|---|---|
+| Admin | Membership in the `admins` group | Full access | Lists and reads every customer's reports, with download URLs |
+| Tenant | The `custom:customerId` user attribute | No access (`403`) | Lists and reads only reports with a matching `customerId`. Another customer's report returns `404`, and filtering on another `customerId` returns `403`. |
+| Any other signed-in user | Neither of the above | No access (`403`) | No access (`403`) |
+
+Set a tenant's `custom:customerId` to the `customerId` on their reports, which is the API key **name** recorded in the access logs (for example, `test-customer-1`).
+
+Tenant responses leave out data meant only for the API owner: the `profitability` section of subscription reports, and the presigned `downloadUrl`, because the stored S3 copy includes that section. Subscription line items still show the estimated cost to serve. To hide more fields from tenants, add them to `OWNER_ONLY_FIELDS` in `src/get_reports.py`.
+
+Users can't change their own access. Self sign-up is turned off, so only an administrator can create users, and the app client can't write `custom:customerId`, so a user can't move to another tenant. Set the attribute and group membership with the Cognito admin APIs, as shown in [Create users and get a token](#create-users-and-get-a-token).
+
+The Step Functions workflow isn't exposed through the API. Starting it requires the `states:StartExecution` IAM permission in your account.
+
+### CORS
+
+By default the API sends no CORS headers, so browser apps on other origins can't call it. Command-line and server-side clients aren't affected. To allow a browser app, set the `AllowedOrigins` parameter to a comma-separated list of exact origins, such as `https://billing.example.com`. The API echoes the request's `Origin` back only when it's on that list, and it doesn't accept `*`. When the authorizer rejects a request, API Gateway's `401` response doesn't include CORS headers, so the browser reports it as a CORS error.
+
+### Before production
+
+This sample enables `USER_PASSWORD_AUTH` so the CLI examples can get a token. In an app, sign users in with SRP (`ALLOW_USER_SRP_AUTH`, also enabled) or Cognito managed login instead. Also consider requiring MFA for admin users and turning on deletion protection for the user pool.
+
 ## Prerequisites
 
 * [Create an AWS account](https://portal.aws.amazon.com/gp/aws/developer/registration/index.html) if you do not already have one and log in. The IAM user that you use must have sufficient permissions to make necessary AWS service calls and manage AWS resources.
@@ -139,11 +161,12 @@ During the prompts:
 * **AccessLogsBucketName** — S3 bucket containing API Gateway access logs (from stack output)
 * **GlueDatabaseName** — Glue database name (typically same as ProjectName)
 * **ReportSchedule** — When to generate reports (default: 1st of each month at 2am UTC)
+* **AllowedOrigins** — Browser origins allowed to call the API, comma-separated (default: empty, no cross-origin access). See [CORS](#cors).
 * Allow SAM CLI to create IAM roles with the required permissions
 
 Once you have run `sam deploy --guided` mode once and saved arguments to a configuration file (samconfig.toml), you can use `sam deploy` in future to use these defaults.
 
-Copy the API URL from the stack outputs for use in the testing section.
+Copy `ApiUrl`, `UserPoolId`, and `UserPoolClientId` from the stack outputs for the next steps.
 
 ### Load sample pricing plans
 
@@ -153,25 +176,69 @@ Optionally, seed the DynamoDB table with sample pricing plans covering all four 
 python3 sample-plans/seed_plans.py <ProjectName>-pricing-plans --region <region>
 ```
 
+### Create users and get a token
+
+Create an admin user and a tenant user. Passwords must be at least 12 characters and include uppercase and lowercase letters, a number, and a symbol.
+
+```bash
+USER_POOL_ID=<UserPoolId from stack output>
+CLIENT_ID=<UserPoolClientId from stack output>
+REGION=<region>
+read -rsp "Admin password: " ADMIN_PASSWORD; echo
+read -rsp "Tenant password: " TENANT_PASSWORD; echo
+
+# Admin: can manage pricing plans and read every report
+aws cognito-idp admin-create-user --region "$REGION" --user-pool-id "$USER_POOL_ID" \
+  --username admin@example.com --message-action SUPPRESS \
+  --user-attributes Name=email,Value=admin@example.com Name=email_verified,Value=true
+aws cognito-idp admin-set-user-password --region "$REGION" --user-pool-id "$USER_POOL_ID" \
+  --username admin@example.com --password "$ADMIN_PASSWORD" --permanent
+aws cognito-idp admin-add-user-to-group --region "$REGION" --user-pool-id "$USER_POOL_ID" \
+  --username admin@example.com --group-name admins
+
+# Tenant: can read only reports for the API key named test-customer-1
+aws cognito-idp admin-create-user --region "$REGION" --user-pool-id "$USER_POOL_ID" \
+  --username tenant@example.com --message-action SUPPRESS \
+  --user-attributes Name=email,Value=tenant@example.com Name=email_verified,Value=true \
+    Name=custom:customerId,Value=test-customer-1
+aws cognito-idp admin-set-user-password --region "$REGION" --user-pool-id "$USER_POOL_ID" \
+  --username tenant@example.com --password "$TENANT_PASSWORD" --permanent
+```
+
+Sign in and keep each user's ID token. The tokens expire after one hour, so run this again when calls start returning `401`. The password goes into a JSON string, so it can't contain `"` or `\`.
+
+```bash
+get_token() {
+  aws cognito-idp initiate-auth --region "$REGION" --client-id "$CLIENT_ID" \
+    --auth-flow USER_PASSWORD_AUTH \
+    --auth-parameters "{\"USERNAME\":\"$1\",\"PASSWORD\":\"$2\"}" \
+    --query AuthenticationResult.IdToken --output text
+}
+ADMIN_TOKEN=$(get_token admin@example.com "$ADMIN_PASSWORD")
+TENANT_TOKEN=$(get_token tenant@example.com "$TENANT_PASSWORD")
+```
+
 ## Testing
 
 To test end-to-end, you need API Gateway access logs flowing into S3 with API key data. Follow these steps in order.
 
-> [!IMPORTANT]
-> The commands below call the pricing and reports API without credentials because this sample deploys it with no authentication. See the warning at the top of this README before using it with real data.
+The commands below send an ID token in the `Authorization` header. Get `$ADMIN_TOKEN` and `$TENANT_TOKEN` first, as shown in [Create users and get a token](#create-users-and-get-a-token). Pricing calls need the admin token.
 
-### 1. Set the API URL
+### 1. Set the API URL and confirm the API requires a token
 
 ```bash
 API_URL=<ApiUrl from stack output>
+curl -i "$API_URL/pricing"
 ```
+
+The response must be `401` with `{"message":"Unauthorized"}`. If it returns `200`, the stack is still running the old template without authentication, so redeploy it before you continue.
 
 ### 2. Verify pricing plans are loaded
 
 If you ran the seed script during deployment:
 
 ```bash
-curl "$API_URL/pricing"
+curl -H "Authorization: $ADMIN_TOKEN" "$API_URL/pricing"
 ```
 
 You should see four plans (payg, tiered, pro-subscription, free). If not, load them:
@@ -211,7 +278,7 @@ If you don't already have an API Gateway configured with access logging:
 
 > **Important:** The `usagePlanName` in your pricing plan must match the actual API Gateway usage plan name. If you used the sample plans, either name your usage plan `PayAsYouGoPlan`, or update the pricing plan:
 > ```bash
-> curl -X PUT "$API_URL/pricing/payg" -H "Content-Type: application/json" \
+> curl -X PUT "$API_URL/pricing/payg" -H "Authorization: $ADMIN_TOKEN" -H "Content-Type: application/json" \
 >   -d '{"model":"consumption", "usagePlanName":"<YourActualUsagePlanName>", "perRequestRate":0.001, "perGbRate":0.10}'
 > ```
 
@@ -236,16 +303,23 @@ aws stepfunctions describe-execution \
 
 Once `"status": "SUCCEEDED"`, the output contains download URLs for the consolidated report (JSON + CSV).
 
-List generated reports via the API:
+List every customer's reports as the admin:
 
 ```bash
-curl "$API_URL/reports"
+curl -H "Authorization: $ADMIN_TOKEN" "$API_URL/reports"
 ```
 
-Get a specific report (includes a presigned S3 download URL):
+Get a specific report as the admin (includes a presigned S3 download URL):
 
 ```bash
-curl "$API_URL/reports/<reportId>"
+curl -H "Authorization: $ADMIN_TOKEN" "$API_URL/reports/<reportId>"
+```
+
+Check tenant scoping with the tenant token. The list contains only `test-customer-1` reports, and another customer's report ID returns `404`:
+
+```bash
+curl -H "Authorization: $TENANT_TOKEN" "$API_URL/reports"
+curl -H "Authorization: $TENANT_TOKEN" "$API_URL/reports/<reportId of another customer>"
 ```
 
 Expected output for a customer on the consumption plan with 50 requests:
@@ -264,20 +338,22 @@ Expected output for a customer on the consumption plan with 50 requests:
 
 ### Pricing plans API reference
 
+All pricing plan methods require the admin token.
+
 ```bash
 # Create a plan
-curl -X POST "$API_URL/pricing" -H "Content-Type: application/json" \
+curl -X POST "$API_URL/pricing" -H "Authorization: $ADMIN_TOKEN" -H "Content-Type: application/json" \
   -d '{"planId":"custom", "model":"consumption", "usagePlanName":"MyPlan", "perRequestRate":0.002}'
 
 # Get a plan
-curl "$API_URL/pricing/custom"
+curl -H "Authorization: $ADMIN_TOKEN" "$API_URL/pricing/custom"
 
 # Update a plan
-curl -X PUT "$API_URL/pricing/custom" -H "Content-Type: application/json" \
+curl -X PUT "$API_URL/pricing/custom" -H "Authorization: $ADMIN_TOKEN" -H "Content-Type: application/json" \
   -d '{"model":"consumption", "usagePlanName":"MyPlan", "perRequestRate":0.003}'
 
 # Delete a plan
-curl -X DELETE "$API_URL/pricing/custom"
+curl -X DELETE -H "Authorization: $ADMIN_TOKEN" "$API_URL/pricing/custom"
 ```
 
 ## Project Structure
@@ -291,8 +367,9 @@ monetization/
 │   ├── query_usage.py             # Athena query for per-customer usage
 │   ├── generate_report.py         # Applies pricing and creates per-customer report
 │   ├── compile_report.py          # Compiles consolidated JSON + CSV report files
-│   ├── manage_pricing.py          # Pricing plans CRUD API
-│   └── get_reports.py             # Reports retrieval API
+│   ├── manage_pricing.py          # Pricing plans CRUD API (admins only)
+│   ├── get_reports.py             # Reports retrieval API (scoped per tenant)
+│   └── api_common.py              # Caller identity and CORS helpers for the APIs
 ├── sample-plans/
 │   └── seed_plans.py              # Load sample plans into DynamoDB
 └── README.md
@@ -300,7 +377,7 @@ monetization/
 
 ## Cleanup
 
-Delete the stack. Note that the reports S3 bucket is retained for reference and may need to be manually deleted.
+Delete the stack. This also deletes the Cognito user pool and its users. Note that the reports S3 bucket is retained for reference and may need to be manually deleted.
 
 ```bash
 sam delete
