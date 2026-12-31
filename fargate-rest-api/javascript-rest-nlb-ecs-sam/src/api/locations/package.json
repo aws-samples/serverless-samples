@@ -16,7 +16,7 @@
   "scripts": {
     "start": "cross-env AWS_EMF_ENVIRONMENT=Local node server.js",
     "test": "jest",
-    "test:unit": "cross-env AWS_EMF_ENVIRONMENT=Local jest --silent --testPathPattern=__tests__ --detectOpenHandles"
+    "test:unit": "cross-env AWS_EMF_ENVIRONMENT=Local jest --silent --testPathPatterns=__tests__ --detectOpenHandles"
   },
   "devDependencies": {
     "cross-env": "^7.0.3",
