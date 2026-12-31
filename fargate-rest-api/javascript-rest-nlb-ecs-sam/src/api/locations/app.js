@@ -56,7 +56,7 @@ app.get('/locations/:locationID', logBusinessMetric, async (req, res, next) => {
     }
 });
 
-app.put('/locations/:locationID?', logBusinessMetric, jsonParser, async (req, res, next) => {
+app.put('/locations{/:locationID}', logBusinessMetric, jsonParser, async (req, res, next) => {
     try {
         const { locationID } = req.params;
         const { imageUrl, description, name } = req.body;
